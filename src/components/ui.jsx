@@ -88,6 +88,13 @@ export function Table({ cols, rows, empty = 'Sin registros' }) {
   );
 }
 
+export const BrandLogo = () => (
+  <div className="logo">
+    <img src="/logo.jpg" alt="Logo Al Toke" />
+    <span>Al Toke</span>
+  </div>
+);
+
 export const PageHead = ({ title, sub, children }) => (
   <div className="top">
     <div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>

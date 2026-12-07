@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { DB } from '../api/api';
 import { useAuth } from '../auth';
-import { useToast } from '../components/ui';
+import { BrandLogo, useToast } from '../components/ui';
 
 export default function Login() {
   const { login } = useAuth();
@@ -19,7 +19,7 @@ export default function Login() {
   return (
     <div className="login">
       <form className="card" onSubmit={submit}>
-        <div className="logo"><i>⚡</i> Al Toke</div>
+        <BrandLogo />
         <h2 style={{ marginBottom: 14 }}>Iniciar sesión</h2>
         <div className="grid">
           <div><label>Usuario</label><input value={username} onChange={(e) => setU(e.target.value)} autoFocus required /></div>

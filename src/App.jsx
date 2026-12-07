@@ -1,7 +1,7 @@
 import { HashRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { API, DB } from './api/api';
 import { AuthProvider, useAuth } from './auth';
-import { ToastProvider } from './components/ui';
+import { ToastProvider, BrandLogo } from './components/ui';
 import { ACCESS } from './utils';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -29,7 +29,7 @@ function Shell() {
   return (
     <div className="shell">
       <aside className="side">
-        <div className="logo"><i>⚡</i> Al Toke</div>
+        <BrandLogo />
         {MENU.map((g) => {
           const items = g.items.filter(([k]) => allowed.includes(k));
           return items.length ? (
