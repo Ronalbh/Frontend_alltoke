@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { API, normalizeUser } from './api/api';
+import { API, isDemoMode, normalizeUser } from './api/api';
 
 const AuthCtx = createContext(null);
 export const useAuth = () => useContext(AuthCtx);
@@ -12,7 +12,7 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
-  const [ready, setReady] = useState(() => !localStorage.getItem('token'));
+  const [ready, setReady] = useState(() => !localStorage.getItem('token') && !isDemoMode());
   const [syncing, setSyncing] = useState(false);
 
   const logout = useCallback(() => {
@@ -41,6 +41,21 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let active = true;
+
+    if (isDemoMode()) {
+      API.sync()
+        .then(() => {
+          if (!active) return;
+          const saved = JSON.parse(sessionStorage.getItem('altoke_user') || 'null');
+          if (saved) setUser(saved);
+          else logout();
+        })
+        .finally(() => {
+          if (active) setReady(true);
+        });
+      return () => { active = false; };
+    }
+
     const token = localStorage.getItem('token');
     if (!token) {
       sessionStorage.removeItem('altoke_user');
@@ -69,7 +84,7 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [logout]);
 
   const login = async (username, password) => {
     const { usuario } = await API.login(username, password);
@@ -79,8 +94,15 @@ export function AuthProvider({ children }) {
     setReady(true);
   };
 
+  const loginDemo = (username) => {
+    const { usuario } = API.loginDemo(username);
+    sessionStorage.setItem('altoke_user', JSON.stringify(usuario));
+    setUser(usuario);
+    setReady(true);
+  };
+
   return (
-    <AuthCtx.Provider value={{ user, ready, syncing, syncData, login, logout }}>
+    <AuthCtx.Provider value={{ user, ready, syncing, demo: isDemoMode(), syncData, login, loginDemo, logout }}>
       {children}
     </AuthCtx.Provider>
   );

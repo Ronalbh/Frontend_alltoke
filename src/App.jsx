@@ -22,7 +22,7 @@ const MENU = [
 ];
 
 function Shell() {
-  const { user, logout, syncData, syncing } = useAuth();
+  const { user, logout, syncData, syncing, demo } = useAuth();
   const toast = useToast();
   const [, refresh] = useRefresh();
   const [changingPass, setChangingPass] = useState(false);
@@ -81,33 +81,51 @@ function Shell() {
         })}
         <div className="who">
           <b>{user.nombre_completo}</b>
-          {rolNombre}
-          <button
-            className="btn sm"
-            disabled={syncing}
-            onClick={async () => {
-              try {
-                await syncData();
-                refresh();
-                toast('Datos actualizados');
-                setMenuOpen(false);
-              } catch (err) {
-                toast(err.message, 'err');
-              }
-            }}
-          >
-            {syncing ? 'Sincronizando…' : '🔄 Sincronizar'}
-          </button>
-          <button
-            className="btn sm"
-            style={{ marginTop: 4 }}
-            onClick={() => {
-              setMenuOpen(false);
-              setChangingPass(true);
-            }}
-          >
-            🔑 Cambiar clave
-          </button>
+          {rolNombre}{demo ? ' · Demo' : ''}
+          {demo ? (
+            <button
+              className="btn sm"
+              onClick={() => {
+                if (confirm('¿Restablecer los datos de demostración?')) {
+                  API.resetDemo();
+                  refresh();
+                  toast('Datos demo restablecidos');
+                  setMenuOpen(false);
+                }
+              }}
+            >
+              Reset demo
+            </button>
+          ) : (
+            <>
+              <button
+                className="btn sm"
+                disabled={syncing}
+                onClick={async () => {
+                  try {
+                    await syncData();
+                    refresh();
+                    toast('Datos actualizados');
+                    setMenuOpen(false);
+                  } catch (err) {
+                    toast(err.message, 'err');
+                  }
+                }}
+              >
+                {syncing ? 'Sincronizando…' : '🔄 Sincronizar'}
+              </button>
+              <button
+                className="btn sm"
+                style={{ marginTop: 4 }}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setChangingPass(true);
+                }}
+              >
+                🔑 Cambiar clave
+              </button>
+            </>
+          )}
           <button className="btn sm" style={{ marginTop: 4 }} onClick={logout}>
             Cerrar sesión
           </button>
