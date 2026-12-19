@@ -1,12 +1,20 @@
+import { useEffect } from 'react';
 import Crud from '../components/Crud';
 import { Badge } from '../components/ui';
-import { DB } from '../api/api';
+import { API, DB } from '../api/api';
+import { useRefresh } from '../hooks';
 import { byId, money } from '../utils';
 
 const catOptions = () => DB.categorias.map((c) => ({ v: c.id, t: c.nombre }));
+const rolOptions = () => DB.roles.map((r) => ({ v: r.id, t: r.nombre }));
 const UNIDADES = ['UNIDAD', 'BOTELLA', 'LATA', 'PAQUETE', 'CAJA', 'BOLSA', 'KG', 'LITRO'].map((u) => ({ v: u, t: u }));
 
 export function Productos({ canEdit }) {
+  const [, refresh] = useRefresh();
+  useEffect(() => {
+    API.list('categorias').then(() => refresh()).catch(() => {});
+  }, []);
+
   return (
     <Crud
       title="Productos" sub="Catálogo maestro con control de stock y código de barras" col="productos" canEdit={canEdit}
@@ -23,7 +31,7 @@ export function Productos({ canEdit }) {
       ]}
       fields={[
         { k: 'nombre', label: 'Nombre', required: true, full: true },
-        { k: 'categoria_id', label: 'Categoría', type: 'select', required: true, num: true, options: catOptions() },
+        { k: 'categoria_id', label: 'Categoría', type: 'select', required: true, num: true, options: catOptions },
         { k: 'marca', label: 'Marca' },
         { k: 'codigo_barras', label: 'Código de barras', required: true, pattern: '.{4,50}' },
         { k: 'sku', label: 'SKU' },
@@ -111,24 +119,48 @@ export const Clientes = ({ canEdit }) => (
   />
 );
 
-export const Usuarios = () => (
-  <Crud
-    title="Usuarios" sub="Acceso al sistema por rol" col="usuarios" createLabel="+ Nuevo usuario"
-    searchKeys={['username', 'nombre_completo', 'email', 'dni']}
-    columns={[
-      { label: 'Usuario', render: (r) => <><b>{r.nombre_completo}</b><div className="muted">@{r.username}</div></> },
-      { label: 'Rol', render: (r) => <Badge kind="info">{byId('roles', r.rol_id)?.nombre}</Badge> },
-      { label: 'Email', k: 'email' },
-      { label: 'DNI', k: 'dni' },
-    ]}
-    fields={[
-      { k: 'nombre_completo', label: 'Nombre completo', required: true, full: true },
-      { k: 'username', label: 'Usuario', required: true, pattern: '\\S{3,50}' },
-      { k: 'rol_id', label: 'Rol', type: 'select', required: true, num: true, options: DB.roles.map((r) => ({ v: r.id, t: r.nombre })) },
-      { k: 'email', label: 'Email', type: 'email', required: true },
-      { k: 'dni', label: 'DNI', pattern: '\\d{8,15}' },
-      { k: 'telefono', label: 'Teléfono' },
-      { k: 'activo', label: 'Activo', type: 'checkbox' },
-    ]}
-  />
-);
+export function Usuarios() {
+  const [, refresh] = useRefresh();
+  useEffect(() => {
+    API.listarRoles().then(() => refresh()).catch(() => {});
+  }, []);
+
+  return (
+    <Crud
+      title="Usuarios" sub="Acceso al sistema por rol" col="usuarios" createLabel="+ Nuevo usuario"
+      searchKeys={['username', 'nombre_completo', 'email', 'dni']}
+      validate={(d, editing) => {
+        if (!editing?.id && (!d.password || d.password.length < 8)) {
+          throw new Error('La contraseña debe tener al menos 8 caracteres');
+        }
+        if (editing?.id && d.password && d.password.length < 8) {
+          throw new Error('La nueva contraseña debe tener al menos 8 caracteres');
+        }
+      }}
+      columns={[
+        { label: 'Usuario', render: (r) => <><b>{r.nombre_completo}</b><div className="muted">@{r.username}</div></> },
+        { label: 'Rol', render: (r) => <Badge kind="info">{byId('roles', r.rol_id)?.nombre || `Rol #${r.rol_id}`}</Badge> },
+        { label: 'Email', k: 'email' },
+        { label: 'DNI', k: 'dni' },
+      ]}
+      fields={[
+        { k: 'nombre_completo', label: 'Nombre completo', required: true, full: true },
+        { k: 'username', label: 'Usuario', required: true, pattern: '\\S{3,50}' },
+        { k: 'rol_id', label: 'Rol', type: 'select', required: true, num: true, options: rolOptions },
+        { k: 'email', label: 'Email', type: 'email', required: true },
+        {
+          k: 'password',
+          label: 'Contraseña',
+          type: 'password',
+          minLength: 8,
+          maxLength: 72,
+          required: (v) => !v?.id,
+          ph: (v) => (v?.id ? 'Dejar vacío para mantener la actual' : 'Mínimo 8 caracteres'),
+        },
+        { k: 'dni', label: 'DNI', pattern: '\\d{8,15}' },
+        { k: 'telefono', label: 'Teléfono' },
+        { k: 'activo', label: 'Activo', type: 'checkbox' },
+      ]}
+    />
+  );
+}

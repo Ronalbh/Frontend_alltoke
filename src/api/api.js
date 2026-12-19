@@ -1,114 +1,396 @@
-import { MOCK_DB } from './mockData';
-/* Capa de API SIMULADA.
-   Cada función imita un endpoint REST. Para conectar el backend real, reemplaza
-   el cuerpo de `call()` por fetch(`${API_BASE}${path}`, {...}) y mantén las firmas.
+const RAW_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = RAW_BASE;
 
-   Endpoints previstos:
-     POST   /auth/login                 GET/POST /productos      PUT/DELETE /productos/:id
-     GET    /categorias | /proveedores | /clientes | /cajas | /usuarios | /roles  (CRUD igual)
-     GET    /ventas  POST /ventas       POST /ventas/:id/anular
-     GET    /compras POST /compras      POST /compras/:id/recibir
-     GET    /inventario/movimientos     POST /inventario/ajustes
-     GET    /turnos  POST /turnos/abrir POST /turnos/:id/cerrar
-*/
-const API_BASE = ''; // p.ej. 'https://altoke-api.onrender.com/api'
-export const DB = JSON.parse(localStorage.getItem('altoke_db') || 'null') || structuredClone(MOCK_DB);
-const persist = () => localStorage.setItem('altoke_db', JSON.stringify(DB));
-const wait = (ms = 200) => new Promise((r) => setTimeout(r, ms));
-const nextId = (col) => Math.max(0, ...DB[col].map((x) => x.id)) + 1;
+export const DB = {
+  roles: [],
+  usuarios: [],
+  categorias: [],
+  productos: [],
+  proveedores: [],
+  compras: [],
+  clientes: [],
+  cajas: [],
+  turnos_caja: [],
+  ventas: [],
+  movimientos_inventario: [],
+};
+
 export const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const IGV = 0.18;
 
+function getToken() {
+  return localStorage.getItem('token');
+}
+
+function setToken(token) {
+  if (token) localStorage.setItem('token', token);
+  else localStorage.removeItem('token');
+}
+
+function clearDB() {
+  Object.keys(DB).forEach((k) => {
+    DB[k] = [];
+  });
+}
+
+export function normalizeUser(u, roles = DB.roles) {
+  if (!u) return null;
+  const rolObj = typeof u.rol === 'object' && u.rol !== null ? u.rol : null;
+  const rolId = u.rol_id ?? u.rolId ?? rolObj?.id ?? null;
+  const matchedRole = roles.find((r) => r.id === rolId);
+  const rolCode = (
+    (typeof u.rol === 'string' ? u.rol : null) ??
+    u.rol_codigo ??
+    rolObj?.codigo ??
+    matchedRole?.codigo ??
+    ''
+  ).toUpperCase();
+
+  return {
+    ...u,
+    rol_id: rolId,
+    rol: rolCode,
+  };
+}
+
+function applyDatos(data) {
+  if (!data || typeof data !== 'object') return;
+  DB.roles = Array.isArray(data.roles) ? data.roles : [];
+  DB.usuarios = Array.isArray(data.usuarios) ? data.usuarios : [];
+  DB.categorias = Array.isArray(data.categorias) ? data.categorias : [];
+  DB.productos = Array.isArray(data.productos) ? data.productos : [];
+  DB.proveedores = Array.isArray(data.proveedores) ? data.proveedores : [];
+  DB.compras = Array.isArray(data.compras) ? data.compras : [];
+  DB.clientes = Array.isArray(data.clientes) ? data.clientes : [];
+  DB.cajas = Array.isArray(data.cajas) ? data.cajas : [];
+  DB.turnos_caja = Array.isArray(data.turnos_caja ?? data.turnosCaja ?? data.turnos)
+    ? (data.turnos_caja ?? data.turnosCaja ?? data.turnos)
+    : [];
+  DB.ventas = Array.isArray(data.ventas) ? data.ventas : [];
+  DB.movimientos_inventario = Array.isArray(
+    data.movimientos_inventario ?? data.movimientosInventario ?? data.movimientos
+  )
+    ? (data.movimientos_inventario ?? data.movimientosInventario ?? data.movimientos)
+    : [];
+}
+
+function extractErrorMessage(payload, fallback) {
+  if (!payload) return fallback;
+  if (typeof payload === 'string') return payload;
+  if (payload.mensaje) return payload.mensaje;
+  if (payload.message) return payload.message;
+  if (payload.error && typeof payload.error === 'string') return payload.error;
+  if (payload.detail) return payload.detail;
+  if (payload.errors && typeof payload.errors === 'object') {
+    const first = Object.values(payload.errors)[0];
+    if (typeof first === 'string') return first;
+  }
+  return fallback;
+}
+
+async function request(path, options = {}) {
+  const { method = 'GET', body, auth = true, headers: extraHeaders = {} } = options;
+  const headers = { ...extraHeaders };
+
+  if (body !== undefined && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (auth) {
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error('No se pudo conectar con el servidor. Verifica tu conexión.');
+  }
+
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+
+  if (!res.ok) {
+    if (res.status === 401 && auth) {
+      setToken(null);
+      sessionStorage.removeItem('altoke_user');
+      clearDB();
+      window.dispatchEvent(new Event('altoke:unauthorized'));
+    }
+    const msg = extractErrorMessage(
+      data,
+      res.status === 401
+        ? 'Sesión expirada o no autorizada'
+        : `Error ${res.status} al comunicarse con el servidor`
+    );
+    const err = new Error(msg);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+
+  return data;
+}
+
+function buildQuery(params = {}) {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+  });
+  const str = qs.toString();
+  return str ? `?${str}` : '';
+}
+
 export const API = {
-  reset() { localStorage.removeItem('altoke_db'); location.reload(); },
+  // ---- Salud y sistema ----
+  async salud() {
+    return request('/api/salud', { auth: false });
+  },
 
+  async sync() {
+    const data = await request('/api/datos');
+    applyDatos(data);
+    return DB;
+  },
+
+  async dashboard() {
+    return request('/api/dashboard');
+  },
+
+  // ---- Autenticación ----
   async login(username, password) {
-    await wait();
-    const u = DB.usuarios.find((x) => x.username === username && x.activo);
-    if (!u || !password) throw new Error('Usuario o contraseña incorrectos');
-    u.ultimo_acceso_at = new Date().toISOString(); persist();
-    return { token: 'mock-jwt', usuario: { ...u, rol: DB.roles.find((r) => r.id === u.rol_id).codigo } };
+    const data = await request('/api/auth/login', {
+      method: 'POST',
+      auth: false,
+      body: { username, password },
+    });
+    const token = data?.token || data?.accessToken || data?.jwt;
+    if (!token) throw new Error('El servidor no devolvió un token válido');
+    setToken(token);
+
+    let rawUser = data?.usuario || data?.user || null;
+    if (!rawUser) {
+      rawUser = await request('/api/auth/me');
+    }
+    await this.sync();
+    const usuario = normalizeUser(rawUser);
+    return { token, usuario };
   },
 
-  // ---- CRUD genérico ----
-  async list(col) { await wait(120); return DB[col]; },
+  async me() {
+    const rawUser = await request('/api/auth/me');
+    return normalizeUser(rawUser);
+  },
+
+  async cambiarPassword(actual, nueva) {
+    await request('/api/auth/password', {
+      method: 'PUT',
+      body: { actual, nueva },
+    });
+  },
+
+  logout() {
+    setToken(null);
+    sessionStorage.removeItem('altoke_user');
+    clearDB();
+  },
+
+  // ---- Roles ----
+  async listarRoles() {
+    const rows = await request('/api/roles');
+    DB.roles = Array.isArray(rows) ? rows : [];
+    return DB.roles;
+  },
+
+  // ---- CRUD genérico (/api/productos, /api/categorias, /api/proveedores, /api/clientes, /api/usuarios, /api/cajas) ----
+  async list(col) {
+    const rows = await request(`/api/${col}`);
+    if (Array.isArray(rows)) DB[col] = rows;
+    return DB[col];
+  },
+
   async save(col, data) {
-    await wait();
-    if (data.id) { Object.assign(DB[col].find((x) => x.id === data.id), data); }
-    else { data.id = nextId(col); data.activo ??= true; data.created_at = new Date().toISOString(); DB[col].push(data); }
-    persist(); return data;
-  },
-  async toggle(col, id) { await wait(100); const x = DB[col].find((i) => i.id === id); x.activo = !x.activo; persist(); return x; },
+    const payload = { ...data };
+    const id = payload.id;
+    delete payload.id;
 
-  // ---- Kardex ----
-  _mov(producto_id, usuario_id, tipo, cantidad, motivo) {
-    const p = DB.productos.find((x) => x.id === producto_id);
-    const entra = ['ENTRADA_COMPRA', 'AJUSTE_POSITIVO', 'DEVOLUCION_CLIENTE'].includes(tipo);
-    const nuevo = p.stock_actual + (entra ? cantidad : -cantidad);
-    if (nuevo < 0) throw new Error(`Stock insuficiente para "${p.nombre}" (disponible ${p.stock_actual})`);
-    DB.movimientos_inventario.push({ id: nextId('movimientos_inventario'), producto_id, usuario_id, tipo_movimiento: tipo, cantidad, stock_anterior: p.stock_actual, stock_nuevo: nuevo, motivo, fecha_movimiento: new Date().toISOString() });
-    p.stock_actual = nuevo;
+    if (col === 'usuarios' && !payload.password) {
+      delete payload.password;
+    }
+
+    const saved = id
+      ? await request(`/api/${col}/${id}`, { method: 'PUT', body: payload })
+      : await request(`/api/${col}`, { method: 'POST', body: payload });
+
+    await this.list(col);
+    if (col === 'productos' && id) {
+      // Actualizar producto puede registrar ajuste en kardex
+      await this.listarMovimientos().catch(() => {});
+    }
+    return saved;
   },
-  async ajusteInventario({ producto_id, tipo, cantidad, motivo, usuario_id }) {
-    await wait(); this._mov(producto_id, usuario_id, tipo, cantidad, motivo); persist();
+
+  async toggle(col, id) {
+    const updated = await request(`/api/${col}/${id}/activo`, { method: 'PATCH' });
+    await this.list(col);
+    return updated;
+  },
+
+  // ---- Productos por código ----
+  async productoPorCodigo(codigo) {
+    return request(`/api/productos/codigo/${encodeURIComponent(codigo)}`);
+  },
+
+  // ---- Kardex / Inventario ----
+  async listarMovimientos(params = {}) {
+    const rows = await request(`/api/movimientos-inventario${buildQuery(params)}`);
+    if (!params.producto_id && !params.tipo && Array.isArray(rows)) {
+      DB.movimientos_inventario = rows;
+    }
+    return Array.isArray(rows) ? rows : [];
+  },
+
+  async ajusteInventario({ producto_id, tipo, cantidad, motivo }) {
+    const mov = await request('/api/movimientos-inventario', {
+      method: 'POST',
+      body: { producto_id, tipo, cantidad, motivo },
+    });
+    await this.sync();
+    return mov;
   },
 
   // ---- Turnos de caja ----
-  turnoAbierto(usuario_id) { return DB.turnos_caja.find((t) => t.usuario_id === usuario_id && t.estado === 'ABIERTO'); },
-  async abrirTurno({ caja_id, usuario_id, monto_inicial }) {
-    await wait();
-    if (this.turnoAbierto(usuario_id)) throw new Error('Ya tienes un turno abierto');
-    if (DB.turnos_caja.some((t) => t.caja_id === caja_id && t.estado === 'ABIERTO')) throw new Error('Esa caja ya tiene un turno abierto');
-    const id = nextId('turnos_caja');
-    const t = { id, codigo_turno: `TURNO-${String(id).padStart(4, '0')}-${Date.now().toString(36).toUpperCase()}`, caja_id, usuario_id, fecha_apertura: new Date().toISOString(), fecha_cierre: null, monto_inicial, total_ventas_efectivo: 0, total_ventas_digital: 0, monto_esperado_cierre: null, monto_real_cierre: null, diferencia: null, estado: 'ABIERTO', observaciones: '' };
-    DB.turnos_caja.push(t); persist(); return t;
+  turnoAbierto(usuario_id) {
+    return DB.turnos_caja.find((t) => (!usuario_id || t.usuario_id === usuario_id) && t.estado === 'ABIERTO') || null;
   },
-  async cerrarTurno(id, monto_real, observaciones) {
-    await wait();
-    const t = DB.turnos_caja.find((x) => x.id === id);
-    t.monto_esperado_cierre = round2(t.monto_inicial + t.total_ventas_efectivo);
-    t.monto_real_cierre = monto_real; t.diferencia = round2(monto_real - t.monto_esperado_cierre);
-    t.fecha_cierre = new Date().toISOString(); t.estado = 'CERRADO'; t.observaciones = observaciones || ''; persist(); return t;
+
+  async turnoAbiertoActual() {
+    try {
+      const t = await request('/api/turnos-caja/abierto');
+      if (t && t.id) {
+        const idx = DB.turnos_caja.findIndex((x) => x.id === t.id);
+        if (idx >= 0) DB.turnos_caja[idx] = t;
+        else DB.turnos_caja.unshift(t);
+        return t;
+      }
+      return null;
+    } catch (err) {
+      if (err.status === 404 || err.status === 204) return null;
+      throw err;
+    }
+  },
+
+  async listarTurnos() {
+    const rows = await request('/api/turnos-caja');
+    if (Array.isArray(rows)) DB.turnos_caja = rows;
+    return DB.turnos_caja;
+  },
+
+  async abrirTurno({ caja_id, monto_inicial }) {
+    const t = await request('/api/turnos-caja', {
+      method: 'POST',
+      body: { caja_id, monto_inicial },
+    });
+    await this.sync();
+    return t;
+  },
+
+  async cerrarTurno(id, monto_real_cierre, observaciones) {
+    const t = await request(`/api/turnos-caja/${id}/cerrar`, {
+      method: 'POST',
+      body: { monto_real_cierre, observaciones: observaciones || '' },
+    });
+    await this.sync();
+    return t;
   },
 
   // ---- Ventas ----
-  async crearVenta({ usuario_id, cliente_id, tipo_comprobante, metodo_pago, referencia_pago, monto_recibido, items }) {
-    await wait(300);
-    const turno = this.turnoAbierto(usuario_id);
-    if (!turno) throw new Error('Debes abrir un turno de caja');
-    const total = round2(items.reduce((s, i) => s + i.cantidad * i.precio_unitario, 0));
-    if (monto_recibido < total) throw new Error('El monto recibido es menor al total');
-    const serie = { TICKET: 'T001', BOLETA: 'B001', FACTURA: 'F001' }[tipo_comprobante];
-    const n = DB.ventas.filter((v) => v.tipo_comprobante === tipo_comprobante).length + 1;
-    const subtotal = round2(total / (1 + IGV));
-    const id = nextId('ventas');
-    items.forEach((i) => this._mov(i.producto_id, usuario_id, 'SALIDA_VENTA', i.cantidad, `Salida por venta ${serie}-${String(n).padStart(8, '0')}`));
-    const v = { id, turno_caja_id: turno.id, usuario_id, cliente_id, tipo_comprobante, serie, numero_correlativo: String(n).padStart(8, '0'), fecha_venta: new Date().toISOString(), metodo_pago, referencia_pago, tasa_igv: IGV, subtotal, igv: round2(total - subtotal), descuento: 0, total, monto_recibido, vuelto: round2(monto_recibido - total), estado: 'COMPLETADA', detalle: items.map(({ producto_id, cantidad, precio_unitario }) => ({ producto_id, cantidad, precio_unitario })) };
-    DB.ventas.push(v);
-    if (metodo_pago === 'EFECTIVO') turno.total_ventas_efectivo = round2(turno.total_ventas_efectivo + total); else turno.total_ventas_digital = round2(turno.total_ventas_digital + total);
-    persist(); return v;
+  async listarVentas(params = {}) {
+    const rows = await request(`/api/ventas${buildQuery(params)}`);
+    if (!params.estado && !params.desde && !params.hasta && Array.isArray(rows)) {
+      DB.ventas = rows;
+    }
+    return Array.isArray(rows) ? rows : [];
   },
-  async anularVenta(id, usuario_id) {
-    await wait();
-    const v = DB.ventas.find((x) => x.id === id);
-    if (v.estado === 'ANULADA') return v;
-    v.detalle.forEach((d) => this._mov(d.producto_id, usuario_id, 'DEVOLUCION_CLIENTE', d.cantidad, `Anulación de venta ${v.serie}-${v.numero_correlativo}`));
-    v.estado = 'ANULADA'; v.vuelto = 0; persist(); return v;
+
+  async obtenerVenta(id) {
+    return request(`/api/ventas/${id}`);
+  },
+
+  async crearVenta({ cliente_id, tipo_comprobante, metodo_pago, referencia_pago, monto_recibido, observaciones, items }) {
+    const v = await request('/api/ventas', {
+      method: 'POST',
+      body: {
+        cliente_id: cliente_id ?? null,
+        tipo_comprobante,
+        metodo_pago,
+        referencia_pago: referencia_pago || null,
+        monto_recibido,
+        observaciones: observaciones || null,
+        items: items.map(({ producto_id, cantidad }) => ({ producto_id, cantidad })),
+      },
+    });
+    await this.sync();
+    return v;
+  },
+
+  async anularVenta(id, motivo = '') {
+    const v = await request(`/api/ventas/${id}/anular`, {
+      method: 'POST',
+      body: motivo ? { motivo } : {},
+    });
+    await this.sync();
+    return v;
   },
 
   // ---- Compras ----
-  async crearCompra({ proveedor_id, usuario_id, tipo_comprobante, serie, numero_comprobante, observaciones, items, recibida }) {
-    await wait();
-    const subtotal = round2(items.reduce((s, i) => s + i.cantidad * i.costo_unitario, 0));
-    const igv = round2(subtotal * IGV);
-    const c = { id: nextId('compras'), proveedor_id, usuario_id, tipo_comprobante, serie, numero_comprobante, fecha_compra: new Date().toISOString(), subtotal, igv, total: round2(subtotal + igv), estado: 'PENDIENTE', observaciones, detalle: items };
-    DB.compras.push(c); if (recibida) await this.recibirCompra(c.id, usuario_id); persist(); return c;
+  async listarCompras(params = {}) {
+    const rows = await request(`/api/compras${buildQuery(params)}`);
+    if (Array.isArray(rows)) DB.compras = rows;
+    return DB.compras;
   },
-  async recibirCompra(id, usuario_id) {
-    await wait(100);
-    const c = DB.compras.find((x) => x.id === id);
-    c.detalle.forEach((d) => { this._mov(d.producto_id, usuario_id, 'ENTRADA_COMPRA', d.cantidad, `Ingreso por compra ${c.serie}-${c.numero_comprobante}`); DB.productos.find((p) => p.id === d.producto_id).precio_compra = d.costo_unitario; });
-    c.estado = 'RECIBIDA'; persist(); return c;
+
+  async obtenerCompra(id) {
+    return request(`/api/compras/${id}`);
   },
-  async anularCompra(id) { await wait(100); DB.compras.find((x) => x.id === id).estado = 'ANULADA'; persist(); },
+
+  async crearCompra({ proveedor_id, tipo_comprobante, serie, numero_comprobante, observaciones, items, recibida }) {
+    const c = await request('/api/compras', {
+      method: 'POST',
+      body: {
+        proveedor_id,
+        tipo_comprobante,
+        serie,
+        numero_comprobante,
+        observaciones: observaciones || null,
+        items: items.map(({ producto_id, cantidad }) => ({ producto_id, cantidad })),
+        recibida: !!recibida,
+      },
+    });
+    await this.sync();
+    return c;
+  },
+
+  async recibirCompra(id) {
+    const c = await request(`/api/compras/${id}/recibir`, { method: 'POST' });
+    await this.sync();
+    return c;
+  },
+
+  async anularCompra(id) {
+    const c = await request(`/api/compras/${id}/anular`, { method: 'POST' });
+    await this.sync();
+    return c;
+  },
 };

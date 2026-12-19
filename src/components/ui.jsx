@@ -50,7 +50,9 @@ export function Modal({ title, onClose, onSubmit, submit = 'Guardar', wide, chil
 
 /* ---------- Campo de formulario ---------- */
 export function Field({ f, value }) {
-  const v = value?.[f.k] ?? f.default ?? '';
+  const v = f.type === 'password' ? '' : (value?.[f.k] ?? f.default ?? '');
+  const req = typeof f.required === 'function' ? f.required(value) : f.required;
+  const opts = typeof f.options === 'function' ? f.options() : f.options;
   if (f.type === 'checkbox') {
     const checked = value ? !!value[f.k] : f.default !== false;
     return <div className="chk full"><input type="checkbox" name={f.k} defaultChecked={checked} /><label style={{ margin: 0 }}>{f.label}</label></div>;
@@ -58,17 +60,17 @@ export function Field({ f, value }) {
   let input;
   if (f.type === 'select') {
     input = (
-      <select name={f.k} required={f.required} defaultValue={v}>
-        {!f.required && <option value="">—</option>}
-        {f.options.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}
+      <select name={f.k} required={req} defaultValue={v}>
+        {!req && <option value="">—</option>}
+        {opts.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}
       </select>
     );
   } else if (f.type === 'textarea') {
-    input = <textarea name={f.k} rows="2" required={f.required} defaultValue={v} />;
+    input = <textarea name={f.k} rows="2" required={req} defaultValue={v} />;
   } else {
-    input = <input name={f.k} type={f.type || 'text'} step={f.step} min={f.min} pattern={f.pattern} placeholder={f.ph} required={f.required} defaultValue={v} />;
+    input = <input name={f.k} type={f.type || 'text'} step={f.step} min={f.min} minLength={f.minLength} maxLength={f.maxLength} pattern={f.pattern} placeholder={typeof f.ph === 'function' ? f.ph(value) : f.ph} required={req} defaultValue={v} />;
   }
-  return <div className={f.full ? 'full' : ''}><label>{f.label}{f.required && ' *'}</label>{input}</div>;
+  return <div className={f.full ? 'full' : ''}><label>{f.label}{req && ' *'}</label>{input}</div>;
 }
 
 /* ---------- Tabla ---------- */
